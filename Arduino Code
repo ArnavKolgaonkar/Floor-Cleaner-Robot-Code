@@ -1,185 +1,147 @@
+// Floor robot: Arduino Uno + L298N + 2 rear DC motors + HC-SR04 on SG90 servo
 #include <Servo.h>
 
-// PIN CONFIGURATION
-const int TRIG = 10;
-const int ECHO = 11;
-const int SERVO_PIN = 9;
+// ---- Pins ----
+const uint8_t TRIG_PIN  = 10;
+const uint8_t ECHO_PIN  = 11;
+const uint8_t SERVO_PIN = 9;
 
-const int ENA = 5;
-const int IN1 = 7;
-const int IN2 = 8;
+// Left motor (L298N channel A) - remove ENA jumper
+const uint8_t ENA = 5;
+const uint8_t IN1 = 7;
+const uint8_t IN2 = 8;
 
-// SETTINGS
-const int DRIVE_SPEED = 150;
-const int SLOW_SPEED  = 110;
-const int MIN_SPEED   = 80;    // motor start speed
-const int RAMP_STEP   = 8;     // smaller = softer start
+// Right motor (L298N channel B) - remove ENB jumper
+const uint8_t ENB = 6;
+const uint8_t IN3 = 12;
+const uint8_t IN4 = 13;
 
-const int CENTER = 59;
-const int LEFT   = 24;
-const int RIGHT  = 94;
+// ---- Settings (tune these) ----
+const uint8_t DRIVE_SPEED = 200;   // 0-255 straight driving
+const uint8_t TURN_SPEED  = 200;   // 0-255 spinning
+const int CENTER_ANGLE = 90;       // sensor looks straight
+const int RIGHT_ANGLE  = 20;       // sensor looks right
+const int LEFT_ANGLE   = 160;      // sensor looks left
+const int STOP_CM      = 20;       // react below this distance
+const int TURN_TIME_MS = 450;      // spin time (~90 deg), tune it
+const int SCAN_SETTLE  = 450;      // time for servo to reach angle
 
-const int STOP_CM = 20;        // obstacle threshold
+Servo scanServo;
 
-const int REVERSE_TIME = 1000; // ms, back up for 1 second
-const int FORWARD_TIME = 800;  // ms, move forward after reversing
-
-Servo steer;
-int currentAngle = CENTER;
-int motorSpeed = 0;
-
-// MOTOR FUNCTIONS
-void setForwardDir() {
-  digitalWrite(IN1, HIGH);
-  digitalWrite(IN2, LOW);
+// ---- Motor helpers ----
+void leftMotor(int speed, bool fwd) {
+  digitalWrite(IN1, fwd ? HIGH : LOW);
+  digitalWrite(IN2, fwd ? LOW : HIGH);
+  analogWrite(ENA, speed);
 }
 
-void setBackwardDir() {
-  digitalWrite(IN1, LOW);
-  digitalWrite(IN2, HIGH);
+void rightMotor(int speed, bool fwd) {
+  digitalWrite(IN3, fwd ? HIGH : LOW);
+  digitalWrite(IN4, fwd ? LOW : HIGH);
+  analogWrite(ENB, speed);
 }
 
-void stopMotor() {
+void driveForward() { leftMotor(DRIVE_SPEED, true);  rightMotor(DRIVE_SPEED, true); }
+void driveBackward(){ leftMotor(DRIVE_SPEED, false); rightMotor(DRIVE_SPEED, false); }
+
+void driveStop() {
   analogWrite(ENA, 0);
-  digitalWrite(IN1, LOW);
-  digitalWrite(IN2, LOW);
-  motorSpeed = 0;
+  analogWrite(ENB, 0);
+  digitalWrite(IN1, LOW); digitalWrite(IN2, LOW);
+  digitalWrite(IN3, LOW); digitalWrite(IN4, LOW);
 }
 
-// Soft start while driving straight (call repeatedly from loop)
-void softForward(int target) {
-  setForwardDir();
-  if (motorSpeed < MIN_SPEED) motorSpeed = MIN_SPEED;
-  if (motorSpeed < target) {
-    motorSpeed += RAMP_STEP;
-    if (motorSpeed > target) motorSpeed = target;
-  }
-  analogWrite(ENA, motorSpeed);
+// Spin right: left motor forward, right motor backward
+void spinRight(int ms) {
+  leftMotor(TURN_SPEED, true);
+  rightMotor(TURN_SPEED, false);
+  delay(ms);
+  driveStop();
 }
 
-// Ramp up, hold, then stop (used for reverse and forward while turning)
-void rampDrive(bool fwd, int target, int holdMs) {
-  if (fwd) setForwardDir(); else setBackwardDir();
-
-  for (int s = MIN_SPEED; s < target; s += RAMP_STEP) {
-    analogWrite(ENA, s);
-    delay(30);
-  }
-  analogWrite(ENA, target);
-  delay(holdMs);
-  stopMotor();
+// Spin left: left motor backward, right motor forward
+void spinLeft(int ms) {
+  leftMotor(TURN_SPEED, false);
+  rightMotor(TURN_SPEED, true);
+  delay(ms);
+  driveStop();
 }
 
-// SERVO: smooth move to a target angle
-void moveServo(int target) {
-  while (currentAngle != target) {
-    currentAngle += (currentAngle < target) ? 1 : -1;
-    steer.write(currentAngle);
-    delay(10);
-  }
-}
-
-// ULTRASONIC: single reading in cm (400 = nothing detected)
-long readDistance() {
-  digitalWrite(TRIG, LOW);
+// ---- Distance ----
+long readCm() {
+  digitalWrite(TRIG_PIN, LOW);
   delayMicroseconds(2);
-  digitalWrite(TRIG, HIGH);
+  digitalWrite(TRIG_PIN, HIGH);
   delayMicroseconds(10);
-  digitalWrite(TRIG, LOW);
-
-  long duration = pulseIn(ECHO, HIGH, 30000UL);
-  if (duration == 0) return 400;
-  return duration / 58;
+  digitalWrite(TRIG_PIN, LOW);
+  long us = pulseIn(ECHO_PIN, HIGH, 30000UL);
+  if (us == 0) return 400;   // no echo = nothing close
+  return us / 58;
 }
 
-// Average of two readings (used when scanning sides)
-long scanDistance() {
-  long a = readDistance();
-  delay(30);
-  long b = readDistance();
-  return (a + b) / 2;
+// Median of 3 readings
+long distanceCm() {
+  long a = readCm(); delay(10);
+  long b = readCm(); delay(10);
+  long c = readCm();
+  long t;
+  if (a > b) { t = a; a = b; b = t; }
+  if (b > c) { t = b; b = c; c = t; }
+  if (a > b) { t = a; a = b; b = t; }
+  return b;
 }
 
-// Obstacle confirmed by two readings in a row
-bool obstacleAhead() {
-  if (readDistance() > STOP_CM) return false;
-  delay(20);
-  return readDistance() <= STOP_CM;
+// Look in a direction and return the distance
+long lookAt(int angle) {
+  scanServo.write(angle);
+  delay(SCAN_SETTLE);
+  return distanceCm();
 }
 
-// AVOID: runs only after an obstacle is detected
-void avoid() {
-  stopMotor();
+// ---- Obstacle avoidance ----
+void avoidObstacle() {
+  driveStop();
+  delay(200);
+
+  long rightDist = lookAt(RIGHT_ANGLE);   // look right
+  long leftDist  = lookAt(LEFT_ANGLE);    // then look left
+  scanServo.write(CENTER_ANGLE);
   delay(300);
 
-  Serial.println("OBSTACLE DETECTED - SCANNING");
-
-  // Servo moves for the first time: look left, then right
-  moveServo(LEFT);
-  delay(200);
-  long leftDist = scanDistance();
-
-  moveServo(RIGHT);
-  delay(200);
-  long rightDist = scanDistance();
-
-  Serial.print("LEFT: ");
-  Serial.println(leftDist);
-  Serial.print("RIGHT: ");
-  Serial.println(rightDist);
-
-  // Obstacle is on the closer side -> turn to the OPPOSITE side
-  int turnAngle;
-  if (leftDist < rightDist) {
-    Serial.println("OBSTACLE LEFT -> TURN RIGHT");
-    turnAngle = RIGHT;
+  if (rightDist < STOP_CM && leftDist < STOP_CM) {
+    // Blocked both sides: back up, then spin around (~180 deg)
+    driveBackward();
+    delay(600);
+    driveStop();
+    delay(100);
+    spinRight(TURN_TIME_MS * 2);
+  } else if (rightDist >= leftDist) {
+    spinRight(TURN_TIME_MS);   // more room on the right
   } else {
-    Serial.println("OBSTACLE RIGHT -> TURN LEFT");
-    turnAngle = LEFT;
+    spinLeft(TURN_TIME_MS);    // more room on the left
   }
-
-  moveServo(turnAngle);
-  delay(300);            // let the servo settle before the motor starts
-
-  // 1) Back up for 1 second while the wheels are turned
-  Serial.println("REVERSING");
-  rampDrive(false, SLOW_SPEED, REVERSE_TIME);
-  delay(300);
-
-  // 2) Move forward while still turned
-  Serial.println("FORWARD");
-  rampDrive(true, SLOW_SPEED, FORWARD_TIME);
-  delay(300);
-
-  // Back to center and resume driving straight
-  moveServo(CENTER);
-  delay(300);
+  delay(150);
 }
 
 void setup() {
-  Serial.begin(9600);
+  pinMode(TRIG_PIN, OUTPUT);
+  pinMode(ECHO_PIN, INPUT);
+  pinMode(ENA, OUTPUT); pinMode(IN1, OUTPUT); pinMode(IN2, OUTPUT);
+  pinMode(ENB, OUTPUT); pinMode(IN3, OUTPUT); pinMode(IN4, OUTPUT);
 
-  pinMode(TRIG, OUTPUT);
-  pinMode(ECHO, INPUT);
-  pinMode(ENA, OUTPUT);
-  pinMode(IN1, OUTPUT);
-  pinMode(IN2, OUTPUT);
-
-  steer.attach(SERVO_PIN);
-  steer.write(CENTER);   // servo stays here until an obstacle is found
-  currentAngle = CENTER;
-
-  stopMotor();
-  delay(1500);
+  scanServo.attach(SERVO_PIN);
+  scanServo.write(CENTER_ANGLE);
+  driveStop();
+  delay(1500);  // time to put the robot on the floor
 }
 
 void loop() {
-  // Servo stays centered; robot just drives and watches ahead
-  softForward(DRIVE_SPEED);
+  long d = distanceCm();
 
-  if (obstacleAhead()) {
-    avoid();
+  if (d < STOP_CM) {
+    avoidObstacle();
+  } else {
+    driveForward();
   }
-
   delay(30);
 }
