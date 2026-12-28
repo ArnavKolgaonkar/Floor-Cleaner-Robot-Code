@@ -19,10 +19,10 @@ const uint8_t IN4 = 13;
 // ---- Settings (tune these) ----
 const uint8_t DRIVE_SPEED = 200;   // 0-255 straight driving
 const uint8_t TURN_SPEED  = 200;   // 0-255 spinning
-const int CENTER_ANGLE = 90;       // sensor looks straight
-const int RIGHT_ANGLE  = 20;       // sensor looks right
-const int LEFT_ANGLE   = 160;      // sensor looks left
-const int STOP_CM      = 20;       // react below this distance
+const int CENTER_ANGLE = 50;       // sensor looks straight
+const int RIGHT_ANGLE  = 10;       // sensor looks right
+const int LEFT_ANGLE   = 90;      // sensor looks left
+const int STOP_CM      = 25;       // react below this distance
 const int TURN_TIME_MS = 450;      // spin time (~90 deg), tune it
 const int SCAN_SETTLE  = 450;      // time for servo to reach angle
 
@@ -114,7 +114,7 @@ void avoidObstacle() {
     delay(600);
     driveStop();
     delay(100);
-    spinRight(TURN_TIME_MS * 2);
+    spinRight(TURN_TIME_MS * 100);
   } else if (rightDist >= leftDist) {
     spinRight(TURN_TIME_MS);   // more room on the right
   } else {
