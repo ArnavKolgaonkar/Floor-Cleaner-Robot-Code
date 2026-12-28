@@ -1,0 +1,159 @@
+#include <Servo.h>
+
+// Motor driver pins
+#define ENA 5
+#define IN1 6
+#define IN2 7
+
+// Ultrasonic sensor pins
+#define TRIG_NW 2
+#define ECHO_NW 3
+
+#define TRIG_NE 4
+#define ECHO_NE 8
+
+// Servo pin
+#define SERVO_PIN 9
+
+Servo steering;
+
+// Settings
+int motorSpeed = 160;
+int obstacleDistance = 25;
+
+// Steering angles
+int CENTER = 90;
+int LEFT = 130;
+int RIGHT = 50;
+
+// Measure distance
+long getDistance(int trigPin, int echoPin) {
+
+  digitalWrite(trigPin, LOW);
+  delayMicroseconds(2);
+
+  digitalWrite(trigPin, HIGH);
+  delayMicroseconds(10);
+
+  digitalWrite(trigPin, LOW);
+
+  long duration = pulseIn(echoPin, HIGH, 25000);
+
+  if (duration == 0) {
+    return 400;
+  }
+
+  return duration * 0.034 / 2;
+}
+
+// DC motor forward
+void forward() {
+  digitalWrite(IN1, HIGH);
+  digitalWrite(IN2, LOW);
+  analogWrite(ENA, motorSpeed);
+}
+
+// DC motor reverse
+void reverseMotor() {
+  digitalWrite(IN1, LOW);
+  digitalWrite(IN2, HIGH);
+  analogWrite(ENA, motorSpeed);
+}
+
+// Stop motor
+void stopMotor() {
+  analogWrite(ENA, 0);
+}
+
+// Setup
+void setup() {
+
+  pinMode(ENA, OUTPUT);
+  pinMode(IN1, OUTPUT);
+  pinMode(IN2, OUTPUT);
+
+  pinMode(TRIG_NW, OUTPUT);
+  pinMode(ECHO_NW, INPUT);
+
+  pinMode(TRIG_NE, OUTPUT);
+  pinMode(ECHO_NE, INPUT);
+
+  steering.attach(SERVO_PIN);
+
+  steering.write(CENTER);
+
+  Serial.begin(9600);
+
+  stopMotor();
+  delay(1000);
+}
+
+// Main program
+void loop() {
+
+  long NW = getDistance(TRIG_NW, ECHO_NW);
+  delay(40);
+
+  long NE = getDistance(TRIG_NE, ECHO_NE);
+  delay(40);
+
+  Serial.print("NW: ");
+  Serial.print(NW);
+
+  Serial.print(" cm  NE: ");
+  Serial.println(NE);
+
+  // Both sensors detect obstacle
+  if (NW < obstacleDistance &&
+      NE < obstacleDistance) {
+
+    stopMotor();
+    delay(300);
+
+    reverseMotor();
+    delay(500);
+
+    stopMotor();
+    delay(200);
+
+    // Turn towards the clearer side
+    if (NW > NE) {
+      steering.write(LEFT);
+    }
+    else {
+      steering.write(RIGHT);
+    }
+
+    delay(500);
+
+  }
+
+  // Obstacle on left (NW)
+  else if (NW < obstacleDistance) {
+
+    stopMotor();
+
+    steering.write(RIGHT);
+    delay(300);
+
+  }
+
+  // Obstacle on right (NE)
+  else if (NE < obstacleDistance) {
+
+    stopMotor();
+
+    steering.write(LEFT);
+    delay(300);
+
+  }
+
+  // No obstacle
+  else {
+
+    steering.write(CENTER);
+    forward();
+
+  }
+
+}
