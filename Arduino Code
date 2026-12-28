@@ -1,119 +1,181 @@
 #include <Servo.h>
 
-// --- Pin Definitions ---
-// DC Drive Motor (connected via L298N or similar Motor Driver)
-const int ENA = 5;  // PWM Speed Control
-const int IN1 = 6;  // Motor Direction Pin 1
-const int IN2 = 7;  // Motor Direction Pin 2
+// ===================================
+// OBSTACLE AVOIDING ROBOT
+// Arduino UNO
+// L298N + DC MOTOR + SERVO + HC-SR04
+// ===================================
 
-// Steering Servo Motor (Ackermann / Front-wheel linkage)
+// Motor Driver
+const int ENA = 5;
+const int IN1 = 6;
+const int IN2 = 7;
+
+// Ultrasonic Sensor
+const int TRIG = 2;
+const int ECHO = 3;
+
+// Servo Motor
 const int SERVO_PIN = 9;
 
-// Front-Left (North-West) Ultrasonic Sensor
-const int TRIG_NW = 2;
-const int ECHO_NW = 3;
+// Motor Speed
+const int MOTOR_SPEED = 230;
 
-// Front-Right (North-East) Ultrasonic Sensor
-const int TRIG_NE = 4;
-const int ECHO_NE = 8;
+// Detection Distance
+const int OBSTACLE_DISTANCE = 15;
 
-// --- Constants & Calibration ---
-const int OBSTACLE_DIST = 25; // Detection threshold in cm
-const int DRIVE_SPEED = 160;  // Motor speed (0 to 255)
-
-// Servo Angles (Adjust these based on your mechanical steering linkage)
-const int STEER_CENTER = 90;
-const int STEER_LEFT = 55;
-const int STEER_RIGHT = 125;
+// Servo Angles
+const int CENTER = 90;
+const int LEFT = 45;
+const int RIGHT = 135;
 
 Servo steeringServo;
 
+// ===================================
+// SETUP
+// ===================================
+
 void setup() {
-  // Motor driver pins
+
   pinMode(ENA, OUTPUT);
   pinMode(IN1, OUTPUT);
   pinMode(IN2, OUTPUT);
 
-  // Ultrasonic sensor pins
-  pinMode(TRIG_NW, OUTPUT);
-  pinMode(ECHO_NW, INPUT);
-  pinMode(TRIG_NE, OUTPUT);
-  pinMode(ECHO_NE, INPUT);
+  pinMode(TRIG, OUTPUT);
+  pinMode(ECHO, INPUT);
 
-  // Initialize steering to straight ahead
   steeringServo.attach(SERVO_PIN);
-  steeringServo.write(STEER_CENTER);
+  steeringServo.write(CENTER);
 
-  delay(2000); // 2-second safety delay before the robot starts moving
+  stopMotor();
+
+  delay(2000);
 }
+
+// ===================================
+// MAIN LOOP
+// ===================================
 
 void loop() {
-  long distNW = getDistance(TRIG_NW, ECHO_NW);
-  delay(15); // Short delay prevents ultrasonic cross-talk between the two sensors
-  long distNE = getDistance(TRIG_NE, ECHO_NE);
 
-  // Case 1: Corner or wide wall detected ahead (both sensors blocked)
-  if (distNW < OBSTACLE_DIST && distNE < OBSTACLE_DIST) {
+  steeringServo.write(CENTER);
+  delay(150);
+
+  int frontDistance = getDistance();
+
+  if (frontDistance > 0 &&
+      frontDistance <= OBSTACLE_DISTANCE) {
+
+    stopMotor();
+    delay(300);
+
+    // Scan left
+    steeringServo.write(LEFT);
+    delay(500);
+    int leftDistance = getDistance();
+
+    // Scan right
+    steeringServo.write(RIGHT);
+    delay(500);
+    int rightDistance = getDistance();
+
+    // Choose clearer direction
+    if (leftDistance > rightDistance) {
+      steeringServo.write(LEFT);
+    }
+    else {
+      steeringServo.write(RIGHT);
+    }
+
+    delay(300);
+
+    // Reverse briefly
+    moveBackward();
+    delay(400);
+
     stopMotor();
     delay(200);
-    
-    // Back up while turning wheels to pivot out of the corner
-    steeringServo.write(STEER_LEFT); 
-    moveBackward(DRIVE_SPEED);
+
+    // Move forward
+    moveForward();
     delay(700);
-    
+
     stopMotor();
-    steeringServo.write(STEER_RIGHT);
+    steeringServo.write(CENTER);
     delay(200);
   }
-  // Case 2: Obstacle on Front-Left (North-West) -> Steer Right
-  else if (distNW < OBSTACLE_DIST) {
-    steeringServo.write(STEER_RIGHT);
-    moveForward(DRIVE_SPEED);
-    delay(400); // Hold turn briefly to clear the obstacle
+
+  else if (frontDistance == -1) {
+
+    stopMotor();
+
   }
-  // Case 3: Obstacle on Front-Right (North-East) -> Steer Left
-  else if (distNE < OBSTACLE_DIST) {
-    steeringServo.write(STEER_LEFT);
-    moveForward(DRIVE_SPEED);
-    delay(400); // Hold turn briefly to clear the obstacle
-  }
-  // Case 4: Path is clear -> Drive straight
+
   else {
-    steeringServo.write(STEER_CENTER);
-    moveForward(DRIVE_SPEED);
+
+    steeringServo.write(CENTER);
+    moveForward();
+
   }
+
+  delay(50);
 }
 
-// --- Helper Functions ---
+// ===================================
+// ULTRASONIC DISTANCE
+// ===================================
 
-long getDistance(int trigPin, int echoPin) {
-  digitalWrite(trigPin, LOW);
+int getDistance() {
+
+  digitalWrite(TRIG, LOW);
   delayMicroseconds(2);
-  digitalWrite(trigPin, HIGH);
-  delayMicroseconds(10);
-  digitalWrite(trigPin, LOW);
 
-  // Timeout of 25,000 us (~4 meters) prevents the code from hanging on open spaces
-  long duration = pulseIn(echoPin, HIGH, 25000);
-  if (duration == 0) return 999; // Treat out-of-range as clear path
-  return duration * 0.034 / 2;
+  digitalWrite(TRIG, HIGH);
+  delayMicroseconds(10);
+
+  digitalWrite(TRIG, LOW);
+
+  long duration = pulseIn(ECHO, HIGH, 25000);
+
+  if (duration == 0) {
+    return -1;
+  }
+
+  return duration * 0.0343 / 2;
 }
 
-void moveForward(int speed) {
+// ===================================
+// MOTOR FORWARD
+// ===================================
+
+void moveForward() {
+
   digitalWrite(IN1, HIGH);
   digitalWrite(IN2, LOW);
-  analogWrite(ENA, speed);
+
+  analogWrite(ENA, MOTOR_SPEED);
 }
 
-void moveBackward(int speed) {
+// ===================================
+// MOTOR BACKWARD
+// ===================================
+
+void moveBackward() {
+
   digitalWrite(IN1, LOW);
   digitalWrite(IN2, HIGH);
-  analogWrite(ENA, speed);
+
+  analogWrite(ENA, MOTOR_SPEED);
 }
 
+// ===================================
+// MOTOR STOP
+// ===================================
+
 void stopMotor() {
+
+  analogWrite(ENA, 0);
+
   digitalWrite(IN1, LOW);
   digitalWrite(IN2, LOW);
-  analogWrite(ENA, 0);
 }
