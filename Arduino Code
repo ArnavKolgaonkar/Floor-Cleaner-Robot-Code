@@ -1,6 +1,6 @@
 #include <Servo.h>
 
-// ---- Pins (unchanged) ----
+// ---- Pins ----
 const uint8_t TRIG_PIN = 10;
 const uint8_t ECHO_PIN = 11;
 const uint8_t SERVO_PIN = 9;
@@ -19,11 +19,13 @@ const uint8_t TURN_SPEED = 200;
 
 const int CENTER_ANGLE = 50;
 const int RIGHT_ANGLE = 110;
-const int LEFT_ANGLE = -10;
+const int LEFT_ANGLE = 0;  // Servo cannot rotate to -10 degrees
 
 const int STOP_CM = 25;
 const int TURN_TIME_MS = 1000;
 const int SCAN_SETTLE = 1000;
+
+const int REVERSE_TIME_MS = 1500;  // Reverse for 1.5 seconds
 
 Servo scanServo;
 
@@ -45,19 +47,27 @@ void driveForward() {
   rightMotor(DRIVE_SPEED, true);
 }
 
+// ---- Backward movement ----
+void driveBackward() {
+  leftMotor(DRIVE_SPEED, false);
+  rightMotor(DRIVE_SPEED, false);
+}
+
 void driveStop() {
   analogWrite(ENA, 0);
   analogWrite(ENB, 0);
+
   digitalWrite(IN1, LOW);
   digitalWrite(IN2, LOW);
   digitalWrite(IN3, LOW);
   digitalWrite(IN4, LOW);
 }
 
-// Opposite wheel rotation
+// ---- Turning ----
 void turnRight() {
   leftMotor(TURN_SPEED, true);
   rightMotor(TURN_SPEED, false);
+
   delay(TURN_TIME_MS);
   driveStop();
 }
@@ -65,6 +75,7 @@ void turnRight() {
 void turnLeft() {
   leftMotor(TURN_SPEED, false);
   rightMotor(TURN_SPEED, true);
+
   delay(TURN_TIME_MS);
   driveStop();
 }
@@ -73,65 +84,81 @@ void turnLeft() {
 long readCm() {
   digitalWrite(TRIG_PIN, LOW);
   delayMicroseconds(2);
+
   digitalWrite(TRIG_PIN, HIGH);
   delayMicroseconds(10);
+
   digitalWrite(TRIG_PIN, LOW);
 
   long us = pulseIn(ECHO_PIN, HIGH, 30000UL);
 
   if (us == 0) return 400;
+
   return us / 58;
 }
 
 long lookAt(int angle) {
   scanServo.write(angle);
   delay(SCAN_SETTLE);
+
   return readCm();
 }
 
 // ---- Obstacle avoidance ----
 void avoidObstacle() {
 
+  // STEP 1: Stop immediately
   driveStop();
   delay(200);
 
+  // STEP 2: Reverse for 1.5 seconds
+  driveBackward();
+  delay(REVERSE_TIME_MS);
+
+  driveStop();
+  delay(300);
+
+  // STEP 3: Scan right and left
   long rightDist = lookAt(RIGHT_ANGLE);
   long leftDist = lookAt(LEFT_ANGLE);
 
+  // Return sensor to center
   scanServo.write(CENTER_ANGLE);
   delay(300);
 
-  // Obstacle on LEFT -> turn RIGHT
+  // STEP 4: Choose direction
+
+  // Left blocked, right clear
   if (leftDist < STOP_CM && rightDist >= STOP_CM) {
 
     turnRight();
-
   }
 
-  // Obstacle on RIGHT -> turn LEFT
+  // Right blocked, left clear
   else if (rightDist < STOP_CM && leftDist >= STOP_CM) {
 
     turnLeft();
-
   }
 
-  // Both sides blocked -> turn around
+  // Both sides blocked
   else if (rightDist < STOP_CM && leftDist < STOP_CM) {
 
     driveBackward();
     delay(600);
-    driveStop();
-    turnRight();
-    turnRight();
 
+    driveStop();
+
+    turnRight();
+    turnRight();
   }
 
-  // Both sides clear -> choose more open side
+  // Both sides clear: choose more open side
   else {
 
     if (rightDist >= leftDist) {
       turnRight();
-    } else {
+    }
+    else {
       turnLeft();
     }
   }
@@ -157,24 +184,23 @@ void setup() {
   scanServo.write(CENTER_ANGLE);
 
   driveStop();
+
   delay(1500);
 }
 
+// ---- Main Loop ----
 void loop() {
 
   long d = lookAt(CENTER_ANGLE);
 
   if (d < STOP_CM) {
+
     avoidObstacle();
+
   } else {
+
     driveForward();
   }
 
   delay(30);
-}
-
-// Backward movement
-void driveBackward() {
-  leftMotor(DRIVE_SPEED, false);
-  rightMotor(DRIVE_SPEED, false);
 }
