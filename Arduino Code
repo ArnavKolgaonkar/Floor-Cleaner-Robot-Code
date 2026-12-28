@@ -1,150 +1,134 @@
+// Floor cleaning robot: Arduino Uno + L298N + 1 DC motor + SG90 steering + HC-SR04
 #include <Servo.h>
 
-// Ultrasonic sensor pins
-const int trigPin = 9;
-const int echoPin = 10;
+// ---- Pins ----
+const uint8_t TRIG_PIN  = 10;
+const uint8_t ECHO_PIN  = 11;
+const uint8_t SERVO_PIN = 9;
 
-// L298N motor driver pins
-const int ENA = 5;
-const int IN1 = 7;
-const int IN2 = 8;
+const uint8_t ENA = 5;   // L298N ENA (PWM speed) - remove ENA jumper on the board
+const uint8_t IN1 = 7;
+const uint8_t IN2 = 8;
 
-// Servo pin
-const int servoPin = 6;
+// Optional brush / suction motor on L298N channel B (set USE_BRUSH 1 to enable)
+#define USE_BRUSH 0
+const uint8_t ENB = 6;
+const uint8_t IN3 = 12;
+const uint8_t IN4 = 13;
 
-Servo steering;
+// ---- Settings (tune these) ----
+const uint8_t  DRIVE_SPEED = 200;  // 0-255
+const uint8_t  BRUSH_SPEED = 255;  // 0-255
+const int      CENTER_ANGLE = 90;  // wheels straight
+const int      TURN_ANGLE   = 35;  // how far to steer left/right from center
+const int      STOP_CM      = 20;  // obstacle distance to react at
 
-// Steering angles (adjust for your chassis)
-const int CENTER = 90;
-const int LEFT = 55;
-const int RIGHT = 125;
+Servo steer;
+bool turnLeftNext = true;
 
-// Obstacle distance
-const int obstacleDistance = 20;
-
-// Motor speed (0-255)
-const int motorSpeed = 160;
-
-// Function to measure distance
-int getDistance() {
-  digitalWrite(trigPin, LOW);
-  delayMicroseconds(3);
-
-  digitalWrite(trigPin, HIGH);
-  delayMicroseconds(10);
-  digitalWrite(trigPin, LOW);
-
-  long duration = pulseIn(echoPin, HIGH, 30000);
-
-  if (duration == 0) {
-    return 400;
-  }
-
-  return duration * 0.034 / 2;
-}
-
-// Move forward
-void moveForward() {
+// ---- Motor helpers ----
+void driveForward() {
   digitalWrite(IN1, HIGH);
   digitalWrite(IN2, LOW);
-  analogWrite(ENA, motorSpeed);
+  analogWrite(ENA, DRIVE_SPEED);
 }
 
-// Move backward
-void moveBackward() {
+void driveBackward() {
   digitalWrite(IN1, LOW);
   digitalWrite(IN2, HIGH);
-  analogWrite(ENA, motorSpeed);
+  analogWrite(ENA, DRIVE_SPEED);
 }
 
-// Stop motor
-void stopMotor() {
+void driveStop() {
   analogWrite(ENA, 0);
   digitalWrite(IN1, LOW);
   digitalWrite(IN2, LOW);
 }
 
-// Turn left
-void turnLeft() {
-  steering.write(LEFT);
+// ---- Distance ----
+long readCm() {
+  digitalWrite(TRIG_PIN, LOW);
+  delayMicroseconds(2);
+  digitalWrite(TRIG_PIN, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(TRIG_PIN, LOW);
+  long us = pulseIn(ECHO_PIN, HIGH, 30000UL);  // 30 ms timeout (~5 m)
+  if (us == 0) return 400;                     // no echo = nothing close
+  return us / 58;
 }
 
-// Turn right
-void turnRight() {
-  steering.write(RIGHT);
+// Median of 3 readings to ignore noisy spikes
+long distanceCm() {
+  long a = readCm(); delay(10);
+  long b = readCm(); delay(10);
+  long c = readCm();
+  long t;
+  if (a > b) { t = a; a = b; b = t; }
+  if (b > c) { t = b; b = c; c = t; }
+  if (a > b) { t = a; a = b; b = t; }
+  return b;
 }
 
-// Center steering
-void centerSteering() {
-  steering.write(CENTER);
+// ---- Obstacle avoidance ----
+void avoidObstacle() {
+  driveStop();
+  delay(200);
+
+  // Alternate left/right so the robot doesn't get stuck in corners
+  int backAngle = turnLeftNext ? (CENTER_ANGLE - TURN_ANGLE) : (CENTER_ANGLE + TURN_ANGLE);
+  int fwdAngle  = turnLeftNext ? (CENTER_ANGLE + TURN_ANGLE) : (CENTER_ANGLE - TURN_ANGLE);
+  turnLeftNext = !turnLeftNext;
+
+  // Reverse with wheels turned one way...
+  steer.write(backAngle);
+  delay(400);              // give servo time to move
+  driveBackward();
+  delay(900);
+  driveStop();
+  delay(150);
+
+  // ...then go forward with wheels turned the other way to swing away
+  steer.write(fwdAngle);
+  delay(400);
+  driveForward();
+  delay(600);
+  driveStop();
+  delay(150);
+
+  steer.write(CENTER_ANGLE);
+  delay(300);
 }
 
-// Setup
 void setup() {
-  Serial.begin(9600);
-
-  pinMode(trigPin, OUTPUT);
-  pinMode(echoPin, INPUT);
-
+  pinMode(TRIG_PIN, OUTPUT);
+  pinMode(ECHO_PIN, INPUT);
   pinMode(ENA, OUTPUT);
   pinMode(IN1, OUTPUT);
   pinMode(IN2, OUTPUT);
 
-  steering.attach(servoPin);
-  centerSteering();
+#if USE_BRUSH
+  pinMode(ENB, OUTPUT);
+  pinMode(IN3, OUTPUT);
+  pinMode(IN4, OUTPUT);
+  digitalWrite(IN3, HIGH);
+  digitalWrite(IN4, LOW);
+  analogWrite(ENB, BRUSH_SPEED);
+#endif
 
-  stopMotor();
-
-  delay(1000);
+  steer.attach(SERVO_PIN);
+  steer.write(CENTER_ANGLE);
+  driveStop();
+  delay(1500);  // time to put the robot on the floor
 }
 
-// Main loop
 void loop() {
+  long d = distanceCm();
 
-  int distance = getDistance();
-
-  Serial.print("Distance: ");
-  Serial.print(distance);
-  Serial.println(" cm");
-
-  if (distance > obstacleDistance) {
-
-    centerSteering();
-    moveForward();
-
+  if (d < STOP_CM) {
+    avoidObstacle();
+  } else {
+    steer.write(CENTER_ANGLE);
+    driveForward();
   }
-
-  else {
-
-    // Stop when obstacle is detected
-    stopMotor();
-    delay(300);
-
-    // Move backward briefly
-    moveBackward();
-    delay(400);
-
-    stopMotor();
-    delay(200);
-
-    // Alternate steering direction
-    static bool chooseLeft = true;
-
-    if (chooseLeft) {
-      turnLeft();
-    } else {
-      turnRight();
-    }
-
-    // Move forward while steering
-    moveForward();
-    delay(800);
-
-    stopMotor();
-    centerSteering();
-
-    chooseLeft = !chooseLeft;
-
-    delay(300);
-  }
+  delay(30);
 }
